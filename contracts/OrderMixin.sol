@@ -11,6 +11,7 @@ import "@1inch/solidity-utils/contracts/interfaces/IWETH.sol";
 import "@1inch/solidity-utils/contracts/libraries/SafeERC20.sol";
 import "@1inch/solidity-utils/contracts/mixins/OnlyWethReceiver.sol";
 import "@1inch/solidity-utils/contracts/mixins/PermitAndCall.sol";
+import { EIP8141SignatureVerifier } from "@1inch/solidity-utils/contracts/mixins/EIP8141SignatureVerifier.sol";
 
 import "./helpers/PredicateHelper.sol";
 import "./helpers/SeriesEpochManager.sol";
@@ -25,7 +26,7 @@ import "./libraries/RemainingInvalidatorLib.sol";
 import "./OrderLib.sol";
 
 /// @title Limit Order mixin
-abstract contract OrderMixin is IOrderMixin, EIP712, PredicateHelper, SeriesEpochManager, Pausable, OnlyWethReceiver, PermitAndCall {
+abstract contract OrderMixin is IOrderMixin, EIP712, PredicateHelper, SeriesEpochManager, Pausable, OnlyWethReceiver, PermitAndCall, EIP8141SignatureVerifier {
     using SafeERC20 for IERC20;
     using SafeERC20 for IWETH;
     using OrderLib for IOrderMixin.Order;
@@ -232,7 +233,11 @@ abstract contract OrderMixin is IOrderMixin, EIP712, PredicateHelper, SeriesEpoc
         orderHash = order.hash(_domainSeparatorV4());
         uint256 remainingMakingAmount = _checkRemainingMakingAmount(order, orderHash);
         if (remainingMakingAmount == order.makingAmount) {
-            if (!ECDSA.isValidSignature(order.maker.get(), orderHash, signature)) revert BadSignature();
+            // Keep ERC-1271 forwarding for contract makers. Compact ECDSA stays in _fillOrder.
+            address maker = order.maker.get();
+            if (!ECDSA.isValidSignature(maker, orderHash, signature) && !_verifyClaim(maker, orderHash, signature)) {
+                revert BadSignature();
+            }
         }
 
         (makingAmount, takingAmount) = _fill(order, orderHash, remainingMakingAmount, amount, takerTraits, target, extension, interaction);
