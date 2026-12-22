@@ -3,7 +3,7 @@
 pragma solidity 0.8.30;
 
 import { Address, AddressLib } from "@1inch/solidity-utils/contracts/libraries/AddressLib.sol";
-import { ECDSA } from "@1inch/solidity-utils/contracts/libraries/ECDSA.sol";
+import { EIP8141SignatureVerifier } from "@1inch/solidity-utils/contracts/mixins/EIP8141SignatureVerifier.sol";
 import { IOrderMixin } from "../interfaces/IOrderMixin.sol";
 import { IOrderRegistrator } from "../interfaces/IOrderRegistrator.sol";
 import { OrderLib } from "../OrderLib.sol";
@@ -11,7 +11,7 @@ import { OrderLib } from "../OrderLib.sol";
 /**
  * @title OrderRegistrator
  */
-contract OrderRegistrator is IOrderRegistrator {
+contract OrderRegistrator is IOrderRegistrator, EIP8141SignatureVerifier {
     using AddressLib for Address;
     using OrderLib for IOrderMixin.Order;
 
@@ -45,7 +45,7 @@ contract OrderRegistrator is IOrderRegistrator {
         bytes32 orderHash = _LIMIT_ORDER_PROTOCOL.hashOrder(order);
 
         // Validate signature
-        require(ECDSA.recoverOrIsValidSignature(order.maker.get(), orderHash, signature), IOrderMixin.BadSignature());
+        require(_verifySignature(order.maker.get(), orderHash, signature), IOrderMixin.BadSignature());
 
         // Validate order has not been registered yet
         require(announcedAt[orderHash] == 0, OrderAlreadyRegistered(orderHash));

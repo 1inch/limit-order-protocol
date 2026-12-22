@@ -3,12 +3,13 @@
 pragma solidity 0.8.30;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import "@1inch/solidity-utils/contracts/libraries/ECDSA.sol";
+import { IERC1271 } from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import { EIP8141SignatureVerifier } from "@1inch/solidity-utils/contracts/mixins/EIP8141SignatureVerifier.sol";
 
 import "../interfaces/IPreInteraction.sol";
 import "./ImmutableOwner.sol";
 
-contract ApprovalPreInteraction is IPreInteraction, ImmutableOwner {
+contract ApprovalPreInteraction is IPreInteraction, ImmutableOwner, EIP8141SignatureVerifier {
     using AddressLib for Address;
 
     error UnathorizedMaker();
@@ -40,7 +41,7 @@ contract ApprovalPreInteraction is IPreInteraction, ImmutableOwner {
      * @notice Checks if orderHash signature was signed with real order maker.
      */
     function isValidSignature(bytes32 orderHash, bytes calldata signature) external view returns(bytes4) {
-        if (ECDSA.recoverOrIsValidSignature(_MAKER, orderHash, signature)) {
+        if (_verifySignature(_MAKER, orderHash, signature)) {
             return IERC1271.isValidSignature.selector;
         } else {
             return 0xffffffff;

@@ -1,4 +1,4 @@
-const { loadFixture, time } = require('@nomicfoundation/hardhat-network-helpers');
+const { loadFixture, setCode, time } = require('@nomicfoundation/hardhat-network-helpers');
 const { expect, constants, ether } = require('@1inch/solidity-utils');
 const { signOrder, buildOrder } = require('./helpers/orderUtils');
 const { ethers } = require('hardhat');
@@ -45,6 +45,37 @@ describe('OrderRegistrator', function () {
 
         const tx = registrator.registerOrder(order, order.extension, signature);
         await expect(tx).to.emit(registrator, 'OrderRegistered').withArgs(orderTuple, order.extension, signature);
+    });
+
+    it('checks claim authorization independently at registration and first fill', async function () {
+        const { usdc, usdt, swap, registrator, chainId } = await loadFixture(deployAndInit);
+        const order = buildOrder({
+            makerAsset: usdc.target, takerAsset: usdt.target, makingAmount: 1, takingAmount: 2, maker: addr.address,
+        });
+        const verifier = ethers.toBeHex(1, 32);
+        const key = ethers.toBeHex(42, 40);
+        const tag = ethers.id('EIP8141Signature(bytes32 verifier, uint8 offset, bytes pubkey))').slice(0, 10);
+        const signature = ethers.concat([tag, verifier, '0x08', key]);
+        const register = () => registrator.registerOrder(order, order.extension, signature);
+        const fill = sig => swap.connect(addr1).fillContractOrder(order, sig, 2, 0);
+        async function authorize (consumer) {
+            const registry = await ethers.getContractAt('EIP8141ClaimRegistry', await consumer.claimVerifier());
+            await registry.authorizeConfig(verifier, 8, key);
+            // Simulate a positive HASCLAIM result on the local EVM.
+            await setCode(ethers.getCreateAddress({ from: registry.target, nonce: 1 }), '0x600160005260206000f3');
+        }
+        await expect(register()).to.be.revertedWithCustomError(swap, 'BadSignature');
+        await authorize(registrator);
+        await expect(register()).to.emit(registrator, 'OrderRegistered');
+        await expect(fill(signature)).to.be.revertedWithCustomError(swap, 'BadSignature');
+        await authorize(swap);
+        const legacy = await signOrder(order, chainId, swap.target, addr);
+        await expect(fill(legacy)).to.be.revertedWithCustomError(swap, 'BadSignature');
+        await usdc.mint(addr, 1);
+        await usdt.mint(addr1, 2);
+        await usdc.approve(swap, 1);
+        await usdt.connect(addr1).approve(swap, 2);
+        await expect(fill(signature)).to.emit(swap, 'OrderFilled');
     });
 
     it('should revert with wrong signature', async function () {
